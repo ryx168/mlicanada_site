@@ -107,6 +107,8 @@ cp scripts/_redirects "$OUT/_redirects"
 # fetches of the same css), so a Function runs for every asset on every page
 # view. See scripts/_headers for which paths and why HTML is left alone.
 cp scripts/_headers "$OUT/_headers"
+# Extra static files that are not part of the crawl (owner 2026-12-02: index-old.html = homepage backup for MLI staff).
+cp -r static-extra/. "$OUT/" 2>/dev/null || true
 npx --yes wrangler@4 pages deploy "$OUT" --project-name "$PROJECT" --branch main \
   || { echo "::error::pages deploy failed"; exit 1; }
 
