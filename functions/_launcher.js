@@ -96,21 +96,13 @@ async function currentRun(env) {
   return { state: 'idle', id: null };
 }
 
-// Ask the running session to finish: dispatch end-session.yml, which the
-// admin run's hold loop treats as "end now" - it then saves the catalogue AND
-// rebuilds the website. Cancelling (the old way) skipped the rebuild, so the
-// owner's edits never reached mlicanada.com (owner 2026-12-02). Cancel stays
-// only as the fallback when the dispatch itself fails.
+// End the running session: cancel the run. Its `if: always()` save step still
+// runs, so edits are kept; sessions start with republish=false, so the live
+// site is not touched (owner 2026-12-02: publishing is the Publish now button).
 async function endSession(env, run) {
-  const d = await gh(env, '/actions/workflows/end-session.yml/dispatches', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ref: 'main' }),
-  });
-  if (d.ok) return { ok: true, how: 'signal' };
-  if (!run.id) return { ok: false, status: d.status };
+  if (!run.id) return { ok: false, status: 404 };
   const c = await gh(env, '/actions/runs/' + run.id + '/cancel', { method: 'POST' });
-  return { ok: c.ok || c.status === 409, how: 'cancel', status: c.status };
+  return { ok: c.ok || c.status === 409, status: c.status };
 }
 
 // Mitigation, not the safety margin - the JavaScript requirement is. Kept
@@ -206,7 +198,28 @@ export async function launcherPost(context) {
   }
 }
 
+// The two buttons injected into every admin page (overlay-extra/admin-inject.htaccess.template):
+//   Publish now -> ?publish : save + put the current catalogue live on mlicanada.com, the admin STAYS open
+//   End session -> ?end     : close the admin; edits are saved, the live site is NOT changed
+// (owner 2026-12-02). A GET only shows a one-button confirm page; the action is a POST.
+function confirmPage(intent) {
+  const pub = intent === 'publish';
+  return page('<h1>' + (pub ? 'Publish now?' : 'End this session?') + '</h1>'
+    + '<p>' + (pub
+      ? 'Your edits are saved and mlicanada.com is updated in about 10 minutes. The admin stays open,'
+        + ' but is unavailable for about 5 minutes while the website is rebuilt.'
+      : 'The admin closes and your edits are saved. The live website is NOT changed - use Publish now for that.')
+    + '</p><form method="POST"><input type="hidden" name="intent" value="' + (pub ? 'publish' : 'close') + '">'
+    + '<button type="submit">' + (pub ? 'Publish now' : 'End session') + '</button></form>'
+    + '<a class="b" style="background:#e4e6eb;color:#1c1e21" href="javascript:history.back()">Back to the admin</a>');
+}
+
 async function launcherGetInner({ request, env }) {
+  try {
+    const q0 = new URL(request.url).searchParams;
+    if (q0.has('publish') || q0.has('finish')) return confirmPage('publish');
+    if (q0.has('end') || q0.has('cancel')) return confirmPage('close');
+  } catch (e) { /* fall through */ }
   if (!env.GH_TOKEN) {
     return page('<h1>Not configured</h1><p>This launcher needs a <code>GH_TOKEN</code>'
       + ' secret on the Pages project - a fine-grained token with Actions read/write'
@@ -239,9 +252,9 @@ async function launcherGetInner({ request, env }) {
       + '<p>Open for about ' + leftMin + ' more minutes, or until you close it.</p>'
       + '<a class="b" href="' + esc(live.admin_url) + '">Open the admin</a>'
       + '<form method="POST"><input type="hidden" name="intent" value="restart">'
-      + '<button class="sec" type="submit">Finish now, then open a fresh admin</button></form>'
+      + '<button class="sec" type="submit">Restart the admin</button></form>'
       + '<form method="POST" id="cf"><input type="hidden" name="intent" value="close">'
-      + '<button type="submit">Finish now (save + publish to mlicanada.com)</button></form>'
+      + '<button type="submit">End session (save, do not publish)</button></form>'
       + '<p style="margin:14px 0 0"><small>Sign in as harry@superesolutions.com'
       + ' (or admin@mlicanada.com). Closing saves'
       + ' and publishes your edits first - closing IS the logout, since the server and'
@@ -249,7 +262,7 @@ async function launcherGetInner({ request, env }) {
       + ' session. Visiting this path without <code>?manage</code> goes straight'
       + ' to the admin.</small></p>'
       + '<script>document.getElementById("cf").addEventListener("submit",function(e){'
-      + 'if(!confirm("Finish now? Your edits are saved and the admin closes, and mlicanada.com shows your changes in about 30 minutes.")){e.preventDefault()}})</script>');
+      + 'if(!confirm("End the session? Your edits are saved; the live website is not changed.")){e.preventDefault()}})</script>');
   }
 
   // No session. Show the spinner and let its script start one - a GET must
@@ -285,7 +298,7 @@ async function launcherPostInner({ request, env }) {
     const d = await gh(env, '/actions/workflows/' + WORKFLOW + '/dispatches', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'true' } }),
+      body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'false' } }),
     });
     if (!d.ok) {
       return page('<h1>Closed, but could not start a new one</h1>'
@@ -298,6 +311,36 @@ async function launcherPostInner({ request, env }) {
       + '<script>setTimeout(function(){location.href=location.pathname},20000)</script>');
   }
 
+  if (intent === 'publish') {
+    const run = await currentRun(env);
+    if (!run.id) return page('<h1>No session running</h1><p>Open the admin first.</p>');
+    const d = await gh(env, '/actions/workflows/publish-now.yml/dispatches', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref: 'main' }),
+    });
+    if (d.status === 404) {
+      return page('<h1>Publish now is not switched on yet</h1><p>The GitHub side of this button is still'
+        + ' being set up. Your edits are safe in the admin; ask Harry to publish them.</p>', 503);
+    }
+    if (!d.ok) return page('<h1>Could not publish</h1><p>GitHub answered ' + d.status + '.</p>', 502);
+    return page('<h1>Publishing&hellip;</h1><p>Your edits are being saved and put on mlicanada.com.'
+      + ' The admin is unavailable for about 5 minutes while the website is rebuilt, then works again'
+      + ' at the same address. The live site shows the changes in about 10 minutes.</p>'
+      + '<a class="b" href="javascript:history.back()">Back to the admin</a>');
+  }
+
+  if (intent === 'discard') {
+    const run = await currentRun(env);
+    if (!run.id) return page('<h1>Nothing to cancel</h1><p>No session is running.</p>');
+    // force-cancel, not cancel: a plain cancel still runs the `if: always()`
+    // save and website-rebuild steps. This is the "don't touch anything" exit.
+    const r = await gh(env, '/actions/runs/' + run.id + '/force-cancel', { method: 'POST' });
+    if (!r.ok && r.status !== 409) {
+      return page('<h1>Could not cancel it</h1><p>GitHub answered ' + r.status + '.</p>', 502);
+    }
+    return page('<h1>Session cancelled</h1><p>The admin is closed. Nothing was saved and'
+      + ' mlicanada.com was not changed.</p>');
+  }
+
   if (intent === 'close') {
     const run = await currentRun(env);
     if (!run.id) return page('<h1>Nothing to close</h1><p>No session is running.</p>');
@@ -308,9 +351,9 @@ async function launcherPostInner({ request, env }) {
       return page('<h1>Could not close it</h1><p>GitHub answered ' + r.status
         + '. It will close on its own at the end of the session.</p>', 502);
     }
-    return page('<h1>Logged out, closing&hellip;</h1>'
-      + '<p>Your edits are being saved and published. mlicanada.com shows them'
-      + ' in about 30 minutes.</p>'
+    return page('<h1>Session ended</h1>'
+      + '<p>The admin is closing and your edits are being saved. The live website was not'
+      + ' changed (use Publish now in the admin for that).</p>'
       + '<div class="bar"><i></i></div>'
       + '<script>setTimeout(function(){location.href=location.pathname},15000)</script>');
   }
@@ -329,7 +372,7 @@ async function launcherPostInner({ request, env }) {
   const r = await gh(env, '/actions/workflows/' + WORKFLOW + '/dispatches', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'true' } }),
+    body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'false' } }),
   });
   if (!r.ok) {
     return page('<h1>Could not start it</h1><p>GitHub answered ' + r.status
