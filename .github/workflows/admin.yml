@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  actions: read     # the hold loop reads publish-now.yml runs (the admin's "Publish now" button)
 
 # Where the injected "End session" link points. One constant to change when
 # DNS moves the site onto its own domain.
@@ -177,6 +178,11 @@ jobs:
             } >> seed.sql
             SEED_SOURCE=fallback
           fi
+          # Role changes the owner asked for. Employee rows are rebuilt from
+          # MLI_STAFF on every start (they are not saved back), so a profile
+          # changed in the admin only lasts one session - apply them here.
+          # Owner 2026-12-02: Donna gets full admin (SuperAdmin = profile 1).
+          echo "UPDATE ps_employee SET id_profile=1 WHERE email='donna@mlicanada.com';" >> seed.sql
           mysql -h 127.0.0.1 -u root -pshoproot jinwu_shop < seed.sql
           rm -f seed.sql
           # Prove the credential actually works rather than assuming the hash
@@ -351,6 +357,16 @@ jobs:
       # A status code alone proves nothing here: PrestaShop 302s "/" to "/en/"
       # whether or not the shop renders. Check the delivered HTML, through the
       # tunnel, so a broken shop never gets handed over as a working URL.
+      # Saved uploads + every file edited in earlier sessions (private R2
+      # edits.tgz), the file manager (Files button, SuperAdmin login), and the
+      # marker that separates "came with the image" from "changed this session".
+      # Logic in scripts/boot-extras.sh so it can change without a workflow edit.
+      - name: Restore earlier edits and install the file manager
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/boot-extras.sh
+
       - name: Prove the shop and the admin actually render
         env:
           URL: ${{ steps.tunnel.outputs.url }}
@@ -495,16 +511,34 @@ jobs:
           fi
           echo "published to the session branch"
 
+      # "Publish now" in the admin (owner 2026-12-02: "no need close session,
+      # just push the new content to live"): the launcher dispatches
+      # publish-now.yml; each such run created since the last publish makes
+      # this loop run scripts/publish-now.sh (save + rebuild + deploy, then the
+      # shop goes back on the tunnel) and keep holding. "End session" cancels
+      # the run, which saves below and does not publish.
       - name: Hold the admin open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           MINS=${{ inputs.minutes }}
           if [ "$MINS" -gt 330 ]; then MINS=330; fi
-          for i in $(seq 1 "$MINS"); do
-            sleep 60
+          R=${{ github.repository }}
+          LAST=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID" --jq .created_at 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
+          END=$(( $(date +%s) + MINS * 60 ))
+          while [ "$(date +%s)" -lt "$END" ]; do
+            sleep 30
             if [ -z "$(docker ps --filter name=ps --filter status=running -q)" ]; then
               echo "container stopped early"
               docker logs --tail 40 ps
               break
+            fi
+            N=$(gh api "repos/$R/actions/workflows/publish-now.yml/runs?created=%3E$LAST&per_page=1" --jq .total_count 2>/dev/null || echo 0)
+            if [ "${N:-0}" -gt 0 ]; then
+              LAST=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              bash scripts/publish-now.sh || true
             fi
           done
 
@@ -526,21 +560,11 @@ jobs:
 
       - name: Save the edited catalogue back to the repo
         if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          set -euo pipefail
-          if [ -z "$(docker ps -a --filter name=ps -q)" ]; then echo "no container; nothing to save"; exit 0; fi
-          mysqldump -h 127.0.0.1 -u root -pshoproot --single-transaction --no-tablespaces \
-            --skip-comments --default-character-set=utf8mb4 jinwu_shop \
-            --ignore-table=jinwu_shop.ps_employee > shop.sql
-          # the person-free guarantee holds on the way back too: structure only
-          mysqldump -h 127.0.0.1 -u root -pshoproot --no-data --skip-comments jinwu_shop ps_employee >> shop.sql
-          gzip -9 -c shop.sql > db/mlicanada_shop.sql.gz
-          rm -f shop.sql
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add db/mlicanada_shop.sql.gz
-          git diff --cached --quiet || git commit -m "admin session: catalogue updated"
-          git push || echo "nothing to push"
+          bash scripts/save-catalogue.sh "admin session: catalogue updated"
 
       - name: Rebuild and deploy the static site from this PrestaShop
         if: ${{ always() && inputs.republish }}

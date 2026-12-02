@@ -1,0 +1,16 @@
+name: mlicanada admin - publish now
+
+# Dispatched by the admin's "Publish now" button (functions/_launcher.js).
+# It does nothing itself: admin.yml's hold loop sees this run and publishes
+# the running admin's catalogue to mlicanada.com without closing the session.
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "publish requested - the running admin session saves and publishes now"
