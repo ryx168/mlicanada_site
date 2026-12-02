@@ -239,9 +239,9 @@ async function launcherGetInner({ request, env }) {
       + '<p>Open for about ' + leftMin + ' more minutes, or until you close it.</p>'
       + '<a class="b" href="' + esc(live.admin_url) + '">Open the admin</a>'
       + '<form method="POST"><input type="hidden" name="intent" value="restart">'
-      + '<button class="sec" type="submit">Save + publish, then open a fresh admin</button></form>'
+      + '<button class="sec" type="submit">Finish now, then open a fresh admin</button></form>'
       + '<form method="POST" id="cf"><input type="hidden" name="intent" value="close">'
-      + '<button type="submit">Save + publish to mlicanada.com (closes the admin)</button></form>'
+      + '<button type="submit">Finish now (save + publish to mlicanada.com)</button></form>'
       + '<p style="margin:14px 0 0"><small>Sign in as harry@superesolutions.com'
       + ' (or admin@mlicanada.com). Closing saves'
       + ' and publishes your edits first - closing IS the logout, since the server and'
@@ -249,7 +249,7 @@ async function launcherGetInner({ request, env }) {
       + ' session. Visiting this path without <code>?manage</code> goes straight'
       + ' to the admin.</small></p>'
       + '<script>document.getElementById("cf").addEventListener("submit",function(e){'
-      + 'if(!confirm("Save and publish? The admin closes, and mlicanada.com shows your changes in about 30 minutes.")){e.preventDefault()}})</script>');
+      + 'if(!confirm("Finish now? Your edits are saved and the admin closes, and mlicanada.com shows your changes in about 30 minutes.")){e.preventDefault()}})</script>');
   }
 
   // No session. Show the spinner and let its script start one - a GET must
