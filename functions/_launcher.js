@@ -96,6 +96,23 @@ async function currentRun(env) {
   return { state: 'idle', id: null };
 }
 
+// Ask the running session to finish: dispatch end-session.yml, which the
+// admin run's hold loop treats as "end now" - it then saves the catalogue AND
+// rebuilds the website. Cancelling (the old way) skipped the rebuild, so the
+// owner's edits never reached mlicanada.com (owner 2026-12-02). Cancel stays
+// only as the fallback when the dispatch itself fails.
+async function endSession(env, run) {
+  const d = await gh(env, '/actions/workflows/end-session.yml/dispatches', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ref: 'main' }),
+  });
+  if (d.ok) return { ok: true, how: 'signal' };
+  if (!run.id) return { ok: false, status: d.status };
+  const c = await gh(env, '/actions/runs/' + run.id + '/cancel', { method: 'POST' });
+  return { ok: c.ok || c.status === 409, how: 'cancel', status: c.status };
+}
+
 // Mitigation, not the safety margin - the JavaScript requirement is. Kept
 // because it costs nothing and turns away the unsophisticated majority.
 function looksLikeAPerson(request) {
@@ -227,12 +244,12 @@ async function launcherGetInner({ request, env }) {
       + '<button class="sec" type="submit">Log out and close the admin</button></form>'
       + '<p style="margin:14px 0 0"><small>Sign in as harry@superesolutions.com'
       + ' (or admin@mlicanada.com). Closing saves'
-      + ' your catalogue edits first - closing IS the logout, since the server and'
+      + ' and publishes your edits first - closing IS the logout, since the server and'
       + ' its session cease to exist. The address is temporary and changes every'
       + ' session. Visiting this path without <code>?manage</code> goes straight'
       + ' to the admin.</small></p>'
       + '<script>document.getElementById("cf").addEventListener("submit",function(e){'
-      + 'if(!confirm("Log out and close the admin? Your edits are saved first.")){e.preventDefault()}})</script>');
+      + 'if(!confirm("Log out and close the admin? Your edits are saved and published to mlicanada.com (about 30 minutes).")){e.preventDefault()}})</script>');
   }
 
   // No session. Show the spinner and let its script start one - a GET must
@@ -259,40 +276,41 @@ async function launcherPostInner({ request, env }) {
     // want, because that wind-down is the step that saves the catalogue.
     const run = await currentRun(env);
     if (run.id) {
-      const c = await gh(env, '/actions/runs/' + run.id + '/cancel', { method: 'POST' });
-      if (!c.ok && c.status !== 409) {
-        return page('<h1>Could not restart</h1><p>GitHub answered ' + c.status
-          + ' cancelling the current session.</p>', 502);
+      const e = await endSession(env, run);
+      if (!e.ok) {
+        return page('<h1>Could not restart</h1><p>GitHub answered ' + e.status
+          + ' ending the current session.</p>', 502);
       }
     }
     const d = await gh(env, '/actions/workflows/' + WORKFLOW + '/dispatches', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'false' } }),
+      body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'true' } }),
     });
     if (!d.ok) {
       return page('<h1>Closed, but could not start a new one</h1>'
         + '<p>GitHub answered ' + d.status + '. Reload this page to try again.</p>', 502);
     }
     return page('<div class="sp"></div><h1>Restarting&hellip;</h1>'
-      + '<p>Saving your edits, then booting a fresh session. Allow about four'
-      + ' minutes - a little longer than a cold start, because the old one has to'
-      + ' finish saving first.</p><div class="bar"><i></i></div>'
+      + '<p>Saving and publishing your edits to mlicanada.com, then booting a'
+      + ' fresh session. The new admin opens after the website update finishes'
+      + ' - allow about 30 minutes.</p><div class="bar"><i></i></div>'
       + '<script>setTimeout(function(){location.href=location.pathname},20000)</script>');
   }
 
   if (intent === 'close') {
     const run = await currentRun(env);
     if (!run.id) return page('<h1>Nothing to close</h1><p>No session is running.</p>');
-    // Cancelling is safe: the catalogue-save step is `if: always()`, so edits
-    // are committed on the way out, and the session address is retracted.
-    const r = await gh(env, '/actions/runs/' + run.id + '/cancel', { method: 'POST' });
-    if (!r.ok && r.status !== 409) {
+    // The session ends itself within ~30 s of the signal, then saves the
+    // catalogue and rebuilds + deploys mlicanada.com.
+    const r = await endSession(env, run);
+    if (!r.ok) {
       return page('<h1>Could not close it</h1><p>GitHub answered ' + r.status
         + '. It will close on its own at the end of the session.</p>', 502);
     }
     return page('<h1>Logged out, closing&hellip;</h1>'
-      + '<p>The server is shutting down and your catalogue edits are being saved.</p>'
+      + '<p>Your edits are being saved and published. mlicanada.com shows them'
+      + ' in about 30 minutes.</p>'
       + '<div class="bar"><i></i></div>'
       + '<script>setTimeout(function(){location.href=location.pathname},15000)</script>');
   }
@@ -311,7 +329,7 @@ async function launcherPostInner({ request, env }) {
   const r = await gh(env, '/actions/workflows/' + WORKFLOW + '/dispatches', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'false' } }),
+    body: JSON.stringify({ ref: 'main', inputs: { minutes: MINUTES, republish: 'true' } }),
   });
   if (!r.ok) {
     return page('<h1>Could not start it</h1><p>GitHub answered ' + r.status

@@ -75,6 +75,15 @@ fi
 sort -u -o pages.txt pages.txt
 echo "   total pages to crawl: $(wc -l < pages.txt)"
 
+# Files uploaded in earlier admin sessions (uploads/, e.g. slide pictures) are
+# not in the R2 overlay, so the container does not have them and the crawl
+# would publish a broken image. Put them in before crawling. (owner 2026-12-02;
+# the admin workflow will also restore them at boot once that change lands.)
+if [ -d uploads ] && [ -n "$(ls -A uploads 2>/dev/null)" ] && docker ps --filter name=ps -q 2>/dev/null | grep -q .; then
+  docker cp uploads/. ps:/var/www/html/ && docker exec ps sh -c 'chown -R www-data:www-data /var/www/html/modules /var/www/html/img 2>/dev/null || true'
+  echo "   restored $(find uploads -type f | wc -l) uploaded file(s) into the shop before crawling"
+fi
+
 echo "== crawl =="
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT="$OUT" HOSTNAME_="$HOST" bash scripts/crawl.sh "$OUT" "$HOST" pages.txt
