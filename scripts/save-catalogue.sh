@@ -27,6 +27,30 @@ if docker exec ps test -f /var/www/html/.mli-boot; then
   rm -f new-uploads.txt
   git add uploads 2>/dev/null || true
 fi
+# EVERY file changed in the shop this session (file manager edits, theme/CSS
+# changes, uploads) goes to the PRIVATE R2 bucket as one cumulative edits.tgz
+# (edits/ already holds earlier sessions' edits, restored by boot-extras.sh).
+# Runtime noise (caches, logs, the per-session admin directory) is left out.
+if docker exec ps test -f /var/www/html/.mli-boot; then
+  mkdir -p edits
+  docker exec ps sh -c 'cd /var/www/html && find . -type f -newer .mli-boot \
+      -not -path "./var/*" -not -path "./cache/*" -not -path "./img/tmp/*" -not -path "*/cache/*" \
+      -not -path "./config/xml/*" -not -path "./admin*" -not -name "*.log" -not -name ".mli-boot" \
+      -size -50M 2>/dev/null | sed "s|^\./||"' > edited.txt || true
+  echo "files changed this session: $(wc -l < edited.txt)"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    mkdir -p "edits/$(dirname "$f")"
+    docker cp "ps:/var/www/html/$f" "edits/$f" && echo "  kept $f"
+  done < edited.txt
+  rm -f edited.txt
+  if [ -n "$(ls -A edits 2>/dev/null)" ] && [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
+    tar -czf edits.tgz -C edits . && \
+      npx --yes wrangler@4 r2 object put "mlicanada-admin/edits.tgz" --remote --file=edits.tgz >/dev/null 2>&1 && \
+      echo "edits saved to R2 ($(find edits -type f | wc -l) files, $(du -h edits.tgz | cut -f1))" || \
+      echo "::warning::could not save edits to R2 - they are lost when this session ends"
+  fi
+fi
 git config user.name 'github-actions[bot]'
 git config user.email 'github-actions[bot]@users.noreply.github.com'
 git add db/mlicanada_shop.sql.gz
