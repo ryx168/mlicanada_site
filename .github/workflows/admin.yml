@@ -107,12 +107,24 @@ jobs:
           set -euo pipefail
           curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
-          ./cloudflared tunnel --no-autoupdate --url http://localhost:8080 > tunnel.log 2>&1 &
+          # trycloudflare answers "429 Tunnelstore request failed" when many quick
+          # tunnels were opened recently (seen 2026-12-02 after a busy day) - the
+          # refusal is temporary, so retry with growing waits (~10 min in all)
+          # instead of failing the whole session on the first one.
           URL=""
-          for i in $(seq 1 40); do
-            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1 || true)
+          for attempt in 1 2 3 4 5 6; do
+            ./cloudflared tunnel --no-autoupdate --url http://localhost:8080 > tunnel.log 2>&1 &
+            CF=$!
+            for i in $(seq 1 40); do
+              URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1 || true)
+              if [ -n "$URL" ]; then break; fi
+              if ! kill -0 "$CF" 2>/dev/null; then break; fi
+              sleep 3
+            done
             if [ -n "$URL" ]; then break; fi
-            sleep 3
+            echo "tunnel attempt $attempt failed:"; tail -3 tunnel.log
+            kill "$CF" 2>/dev/null || true
+            sleep $((attempt * 30))
           done
           if [ -z "$URL" ]; then echo "tunnel did not come up"; cat tunnel.log; exit 1; fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
