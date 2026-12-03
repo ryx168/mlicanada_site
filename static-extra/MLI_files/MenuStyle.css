@@ -1,0 +1,21 @@
+.LeftMenu {
+	FONT-WEIGHT: bold; FONT-SIZE: 11px; BACKGROUND: #026ab1; COLOR: #99ffff; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif; TEXT-DECORATION: none
+}
+.LeftMenu A {
+	FONT-WEIGHT: bold; FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #ffffff; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif; TEXT-DECORATION: none
+}
+.LeftMenu A:visited {
+	FONT-WEIGHT: bold; FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #ffffff; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif; TEXT-DECORATION: none
+}
+.LeftMenu A:hover {
+	FONT-WEIGHT: bold; FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #ccffff; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif; TEXT-DECORATION: none
+}
+UNKNOWN {
+	FONT-WEIGHT: bold; FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #ffffff; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif; TEXT-DECORATION: none
+}
+.MainMenu A {
+	FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #000000; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif
+}
+.MainMenu A:hover {
+	FONT-SIZE: 10px; BACKGROUND: #026ab1; COLOR: #000000; FONT-FAMILY: Verdana, Helvetica, Arial, sans-serif
+}

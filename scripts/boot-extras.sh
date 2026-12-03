@@ -16,6 +16,14 @@ if [ -d uploads ] && [ -n "$(ls -A uploads 2>/dev/null)" ]; then
   echo "restored $(find uploads -type f | wc -l) uploaded file(s) from the repo"
 fi
 
+# Static pages that are not PrestaShop's (index.html snapshot, index-old.html,
+# the 2021 index_old.html + its pages and MLI_files/) - into the shop so staff
+# see them in the file manager. Saved edits below overwrite them.
+if [ -d static-extra ]; then
+  docker cp static-extra/. ps:$W/
+  echo "static pages copied in: $(find static-extra -type f | wc -l) file(s)"
+fi
+
 rm -rf edits edits.tgz; mkdir -p edits
 if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && npx --yes wrangler@4 r2 object get "mlicanada-admin/edits.tgz" --remote --file=edits.tgz >/dev/null 2>&1; then
   tar -xzf edits.tgz -C edits && docker cp edits/. ps:$W/

@@ -116,17 +116,20 @@ cp scripts/_redirects "$OUT/_redirects"
 # fetches of the same css), so a Function runs for every asset on every page
 # view. See scripts/_headers for which paths and why HTML is left alone.
 cp scripts/_headers "$OUT/_headers"
-# Files edited/added with the file manager that the crawl cannot reach (an
-# unlinked page or PDF): copy the static ones in if the export lacks them.
+# Extra static files that are not part of the crawl (owner 2026-12-02: index-old.html = homepage backup for MLI staff).
+cp -r static-extra/. "$OUT/" 2>/dev/null || true
+# Files edited/added with the file manager: static ones the crawl cannot reach
+# (an unlinked page or PDF) are copied in, and so are edited versions of the
+# static-extra files (index.html, index_old.html, MLI_files/...) - edits win.
 if [ -d edits ]; then
   (cd edits && find . -type f \( -iname "*.html" -o -iname "*.htm" -o -iname "*.pdf" -o -iname "*.jpg" -o -iname "*.jpeg" \
       -o -iname "*.png" -o -iname "*.gif" -o -iname "*.webp" -o -iname "*.svg" -o -iname "*.css" -o -iname "*.js" -o -iname "*.txt" \) \
       -not -path "./themes/*/templates/*") | sed "s|^\./||" | while IFS= read -r f; do
-    [ -e "$OUT/$f" ] || { mkdir -p "$OUT/$(dirname "$f")"; cp "edits/$f" "$OUT/$f"; echo "   added edited file /$f"; }
+    if [ ! -e "$OUT/$f" ] || [ -e "static-extra/$f" ]; then
+      mkdir -p "$OUT/$(dirname "$f")"; cp "edits/$f" "$OUT/$f"; echo "   edited file /$f"
+    fi
   done
 fi
-# Extra static files that are not part of the crawl (owner 2026-12-02: index-old.html = homepage backup for MLI staff).
-cp -r static-extra/. "$OUT/" 2>/dev/null || true
 npx --yes wrangler@4 pages deploy "$OUT" --project-name "$PROJECT" --branch main \
   || { echo "::error::pages deploy failed"; exit 1; }
 
