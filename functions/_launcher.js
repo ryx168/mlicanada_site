@@ -31,7 +31,7 @@
 // the tunnel - so a proxied admin would emit links to the wrong origin and
 // drop its login cookie on the wrong domain.
 const OWNER = 'ryx168';
-const REPO = 'mlicanada_site';
+const REPO = 'sb0cc72e1e094';
 const WORKFLOW = 'admin.yml';
 const SESSION_BRANCH = 'session';
 const SESSION_FILE = 'session.json';
